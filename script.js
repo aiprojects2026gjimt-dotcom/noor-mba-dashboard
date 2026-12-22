@@ -1,11 +1,12 @@
 "use strict";
 
-// ===== EDIT ONLY THESE TWO PUBLIC CONFIGURATION VALUES =====
+// ===== COPY YOUR EXISTING TWO PUBLIC CONFIGURATION VALUES =====
 // OAuth Client ID is public; NEVER add a client secret or Meta token here.
-// Spreadsheet ID is an identifier, not an access key. Keep sheet sharing Restricted.
+// SPREADSHEET_ID is the optional initial Noor sheet; add others in the dashboard.
+// Keep all sheets Restricted.
 const CONFIG = {
-  GOOGLE_CLIENT_ID: "20717963794-j49h74shmgvrm0oh8fbm33sijjoceo5k.apps.googleusercontent.com",
-  SPREADSHEET_ID: "1TY5VsU7ZgwgO8jRNjThjP4_fSR8vrMJGls-cms0Tajw"
+  GOOGLE_CLIENT_ID: "PASTE_GOOGLE_WEB_OAUTH_CLIENT_ID_HERE",
+  SPREADSHEET_ID: "PASTE_CHATBOT_SESSIONS_SPREADSHEET_ID_HERE"
 };
 // ===========================================================
 const SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets.readonly";
@@ -164,36 +165,98 @@ function buildDashboardData(valueRanges) {
   return {rows,campaigns:[...new Set(rows.map(r=>r.campaign))].sort(),warnings,generatedAt:new Date().toISOString(),demo:false};
 }
 
-// Access token is held in memory only. No storage, public CSV link or API key.
-function configured(){
- return /^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(CONFIG.GOOGLE_CLIENT_ID) &&
- /^[A-Za-z0-9_-]{20,}$/.test(CONFIG.SPREADSHEET_ID) &&
- !CONFIG.SPREADSHEET_ID.startsWith("PASTE_");
+// Saved connection metadata only; no Google token or student data in storage.
+const REGISTRY_KEY="gjimt:noor-mba-dashboard:connections:v2";
+let registry={bots:[],selected:""}, registrySaved=true, loadSequence=0, editingId="";
+let generic={headers:[],rows:[],filtered:[],page:1,tabs:[],tab:""};
+const STANDARD_TABS=["Campaign_Recipients","Chatbot_Sessions","WhatsApp_Events"];
+function parseSheetId(value){
+ const input=noorStr_(value);
+ if(/^[A-Za-z0-9_-]{20,}$/.test(input)&&!input.startsWith("PASTE_"))return input;
+ try{
+  const u=new URL(input);
+  if(u.protocol!=="https:"||u.hostname!=="docs.google.com")return "";
+  const m=u.pathname.match(/^\/spreadsheets\/d\/([A-Za-z0-9_-]{20,})(?:\/|$)/);
+  return m?m[1]:"";
+ }catch{return "";}
 }
-function resetDashboard(message=""){
+function validBot(b){
+ return b&&typeof b.id==="string"&&noorStr_(b.name)&&parseSheetId(b.sheetId)===b.sheetId&&["auto","campaign","generic"].includes(b.mode)&&typeof b.tab==="string";
+}
+function readRegistry(){
+ try{
+  const raw=localStorage.getItem(REGISTRY_KEY);
+  if(raw!==null){
+   const saved=JSON.parse(raw);
+   if(Array.isArray(saved.bots)){
+    const seen=new Set();
+    registry.bots=saved.bots.filter(b=>validBot(b)&&!seen.has(b.id)&&seen.add(b.id)).map(b=>({id:b.id,name:b.name.slice(0,80),sheetId:b.sheetId,mode:b.mode,tab:b.tab.slice(0,100)}));
+    registry.selected=registry.bots.some(b=>b.id===saved.selected)?saved.selected:registry.bots[0]?.id||"";
+    return;
+   }
+  }
+ }catch{registrySaved=false;}
+ const id=parseSheetId(CONFIG.SPREADSHEET_ID);
+ if(id){registry.bots=[{id:"noor-default",name:"Noor – AI MBA Buddy",sheetId:id,mode:"auto",tab:""}];registry.selected="noor-default";}
+ saveRegistry();
+}
+function saveRegistry(){
+ try{localStorage.setItem(REGISTRY_KEY,JSON.stringify(registry));registrySaved=true;}catch{registrySaved=false;}
+}
+function selectedBot(){return registry.bots.find(b=>b.id===registry.selected)||null;}
+function validToken(){return !!accessToken&&Date.now()<expiresAt;}
+function renderRegistry(){
+ const el=$("chatbotSelect"),bot=selectedBot();
+ el.replaceChildren();
+ if(registry.bots.length)registry.bots.forEach(b=>el.add(new Option(b.name,b.id)));
+ else el.add(new Option("No chatbot added",""));
+ el.value=registry.selected;
+ $("editChatbot").disabled=$("removeChatbot").disabled=!bot;
+ $("sourceHint").textContent=(bot?bot.tab?"Worksheet: "+bot.tab:"Google Sheets · "+(bot.mode==="campaign"?"Campaign analytics":bot.mode==="generic"?"General records":"Auto-detect format"):"Add a chatbot to connect its Google Sheet.")+(registrySaved?" · Saved on this browser":" · Browser storage unavailable; connections are temporary");
+ $("dashboardSubtitle").textContent=bot?bot.name+" · Live records and analytics":"Monitor campaign performance and chatbot records.";
+}
+function configured(){
+ return /^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(CONFIG.GOOGLE_CLIENT_ID)&&!CONFIG.GOOGLE_CLIENT_ID.startsWith("PASTE_");
+}
+function updateConnection(text=""){
+ const connected=validToken(),bot=selectedBot();
+ $("disconnect").hidden=!connected;
+ $("connectTop").hidden=connected;
+ $("connectTop").disabled=$("connect").disabled=!bot;
+ $("connection").innerHTML='<span class="dot '+(connected?"":"off")+'"></span>'+esc(text||(connected?"Google connected":"Not connected"));
+ $("refresh").disabled=!connected||!bot;
+}
+function clearGeneric(){
+ generic={headers:[],rows:[],filtered:[],page:1,tabs:[],tab:""};
+ $("genericHead").replaceChildren();$("genericBody").replaceChildren();$("genericKpis").replaceChildren();$("genericTab").replaceChildren();$("genericField").replaceChildren();
+ $("genericSearch").value=$("genericValue").value="";$("genericOp").value="contains";$("genericExport").disabled=true;$("genericPanel").hidden=true;
+}
+function resetDashboard(message="",error=false){
  state.rows=[];state.filtered=[];state.campaigns=[];state.warnings=[];
- state.ready=false;state.demo=false;state.page=1;
+ state.ready=false;state.demo=false;state.page=1;state.sort="name";state.dir=1;
  $("campaign").replaceChildren(new Option("All campaigns",""));
  loadOptions();
  filters.forEach(id=>$(id).value=id==="matchMode"?"certain":"");
  $("tbody").replaceChildren();$("thead").replaceChildren();$("kpis").replaceChildren();
  $("funnel").replaceChildren();$("engagement").replaceChildren();
- $("overview").hidden=true;$("students").hidden=true;$("accessPanel").hidden=false;
- $("disconnect").hidden=true;$("connectTop").hidden=false;
- $("connection").innerHTML='<span class="dot off"></span>Not connected';
+ $("overview").hidden=true;$("students").hidden=true;clearGeneric();
+ $("accessPanel").hidden=validToken();
  $("refresh").disabled=true;$("topExport").disabled=$("export").disabled=true;
- notice(message);
+ updateConnection();
+ notice(message,error);
 }
 function clearToken(){
- accessToken="";expiresAt=0;generation++;
+ accessToken="";expiresAt=0;generation++;loadSequence++;
  if(expiryTimer!==null){clearTimeout(expiryTimer);expiryTimer=null;}
 }
 function disconnectGoogle(){
- clearToken();resetDashboard("Disconnected. Student data has been cleared from this dashboard. Your Google account remains signed in.");
+ clearToken();resetDashboard("Disconnected. Student data has been cleared. Saved chatbot connections remain available.");
 }
 function connectGoogle(){
+ if(validToken()){load();return;}
+ if(!selectedBot()){notice("Add a chatbot first.",true);return;}
  if(!configured()){
-  resetDashboard("Setup needed: enter your Google OAuth Web Client ID and Chatbot_Sessions spreadsheet ID at the top of script.js.");
+  resetDashboard("Setup needed: copy your existing Google OAuth Web Client ID into CONFIG at the top of script.js.",true);
   return;
  }
  if(!window.google?.accounts?.oauth2){
@@ -202,72 +265,130 @@ function connectGoogle(){
  clearToken();resetDashboard();
  const requestGeneration=generation;
  $("connection").textContent="Waiting for Google sign-in…";
+ $("connect").disabled=$("connectTop").disabled=true;
  tokenClient=google.accounts.oauth2.initTokenClient({
-  client_id:CONFIG.GOOGLE_CLIENT_ID,
-  scope:SHEETS_SCOPE,
-  include_granted_scopes:false,
+  client_id:CONFIG.GOOGLE_CLIENT_ID,scope:SHEETS_SCOPE,include_granted_scopes:false,
   callback: async response=>{
    if(requestGeneration!==generation)return;
    if(response.error||!response.access_token){
-    resetDashboard("Google authorization was not completed. Select an authorized staff account and grant read-only access.");
-    return;
+    resetDashboard("Google authorization was not completed. Select an authorized staff account and grant read-only access.",true);return;
    }
    if(!google.accounts.oauth2.hasGrantedAllScopes(response,SHEETS_SCOPE)){
-    resetDashboard("Read-only Sheets permission was not granted. Connect again and approve the requested permission.");
-    return;
+    resetDashboard("Read-only Sheets permission was not granted. Connect again and approve the requested permission.",true);return;
    }
    accessToken=response.access_token;
    expiresAt=Date.now()+Math.max(0,Number(response.expires_in)||0)*1000;
+   if(!validToken()){clearToken();resetDashboard("Google returned an expired token. Please connect again.",true);return;}
    expiryTimer=setTimeout(()=>{
-    clearToken();resetDashboard("Google access expired. Connect again to continue using the live dashboard.");
+    clearToken();resetDashboard("Google access expired. Connect again to continue; all chatbot connections are still saved.");
    },Math.max(0,expiresAt-Date.now()-1000));
    await load();
   },
   error_callback:()=>{
-   if(requestGeneration===generation)resetDashboard("Google sign-in was closed or blocked. Allow the sign-in popup and try again.");
+   if(requestGeneration===generation)resetDashboard("Google sign-in was closed or blocked. Allow the sign-in popup and try again.",true);
   }
  });
- // A direct user click initiates account selection and consent.
+ // Google's browser token model requires a user gesture for new access tokens.
  tokenClient.requestAccessToken({prompt:"select_account"});
 }
-async function sheetsGet(path,token){
- const result=await fetch("https://sheets.googleapis.com/v4/spreadsheets/"+encodeURIComponent(CONFIG.SPREADSHEET_ID)+path,{
-  headers:{Authorization:"Bearer "+token},
-  method:"GET",cache:"no-store",credentials:"omit"
+async function sheetsGet(sheetId,path,token){
+ const result=await fetch("https://sheets.googleapis.com/v4/spreadsheets/"+encodeURIComponent(sheetId)+path,{
+  headers:{Authorization:"Bearer "+token},method:"GET",cache:"no-store",credentials:"omit"
  });
  if(!result.ok){const e=new Error("Google Sheets API HTTP "+result.status);e.status=result.status;throw e;}
  return result.json();
 }
-async function load(){
- if(!accessToken||Date.now()>=expiresAt){clearToken();resetDashboard("Connect Google account to read live student records.");return;}
- const requestGeneration=generation,token=accessToken;
- state.ready=false;
- $("refresh").disabled=true;$("export").disabled=$("topExport").disabled=true;
- $("connection").textContent="Loading live data…";
- try {
-  const params=new URLSearchParams({majorDimension:"ROWS",valueRenderOption:"UNFORMATTED_VALUE",dateTimeRenderOption:"SERIAL_NUMBER"});
-  ["'Campaign_Recipients'!A:V","'Chatbot_Sessions'!A:L","'WhatsApp_Events'!A:L"].forEach(range=>params.append("ranges",range));
-  const [meta,values]=await Promise.all([
-   sheetsGet("?fields=properties(timeZone)",token),
-   sheetsGet("/values:batchGet?"+params.toString(),token)
-  ]);
-  if(requestGeneration!==generation)return;
-  sheetTimeZone=meta.properties?.timeZone||"Asia/Kolkata";
-  const payload=buildDashboardData(values.valueRanges);
-  hydrate(payload);
+const quoteTab=name=>"'"+name.replace(/'/g,"''")+"'";
+function useCampaign(bot,tabs){
+ return bot.mode==="campaign"||(bot.mode==="auto"&&!bot.tab&&STANDARD_TABS.every(n=>tabs.includes(n)));
+}
+async function load(tabOverride="",preserve=false){
+ const bot=selectedBot();
+ if(!bot){resetDashboard("Add a chatbot to get started.");return;}
+ if(!validToken()){clearToken();resetDashboard("Connect Google once to load your saved chatbot.");return;}
+ const keepCampaign=preserve&&state.ready&&!state.demo?{campaign:$("campaign").value,values:filters.map(id=>[id,$(id).value]),sort:state.sort,dir:state.dir}:null;
+ const keepGeneric=preserve&&!$("genericPanel").hidden?{tab:generic.tab,search:$("genericSearch").value,field:$("genericField").value,op:$("genericOp").value,value:$("genericValue").value}:null;
+ const requestGeneration=generation,request=++loadSequence,token=accessToken;
+ const current=()=>requestGeneration===generation&&request===loadSequence&&selectedBot()?.id===bot.id;
+ resetDashboard();
+ $("refresh").disabled=true;$("connection").textContent="Loading "+bot.name+"…";
+ try{
+  const meta=await sheetsGet(bot.sheetId,"?fields=properties(title,timeZone),sheets(properties(title,hidden,sheetType))",token);
+  if(!current())return;
+  const tabs=(meta.sheets||[]).filter(s=>s.properties?.sheetType!=="OBJECT").map(s=>({name:s.properties.title,hidden:s.properties.hidden}));
+  const titles=tabs.map(t=>t.name);
+  if(useCampaign(bot,titles)){
+   const missing=STANDARD_TABS.filter(n=>!titles.includes(n));
+   if(missing.length)throw new Error("Missing campaign worksheet(s): "+missing.join(", ")+". Edit connection and choose General records if this chatbot uses a different schema.");
+   const params=new URLSearchParams({majorDimension:"ROWS",valueRenderOption:"UNFORMATTED_VALUE",dateTimeRenderOption:"SERIAL_NUMBER"});
+   ["'Campaign_Recipients'!A:V","'Chatbot_Sessions'!A:L","'WhatsApp_Events'!A:L"].forEach(range=>params.append("ranges",range));
+   const values=await sheetsGet(bot.sheetId,"/values:batchGet?"+params.toString(),token);
+   if(!current())return;
+   sheetTimeZone=meta.properties?.timeZone||"Asia/Kolkata";
+   hydrate(buildDashboardData(values.valueRanges));
+   if(keepCampaign){
+    $("campaign").value=keepCampaign.campaign;if($("campaign").selectedIndex<0)$("campaign").value="";
+    loadOptions();for(const [id,value] of keepCampaign.values){$(id).value=value;if($(id).tagName==="SELECT"&&$(id).selectedIndex<0)$(id).value="";}
+    state.sort=keepCampaign.sort;state.dir=keepCampaign.dir;overview();apply();
+   }
+   return;
+  }
+  // Non-Noor worksheets are presented as data tables, never fabricated campaign counts.
+  const available=tabs.filter(t=>!t.hidden).map(t=>t.name);
+  const tab=tabOverride||bot.tab||available[0]||titles[0];
+  if(!tab||!titles.includes(tab))throw new Error("Worksheet not found. Edit this chatbot and check the worksheet name.");
+  const params=new URLSearchParams({majorDimension:"ROWS",valueRenderOption:"FORMATTED_VALUE"});
+  params.append("ranges",quoteTab(tab));
+  const data=await sheetsGet(bot.sheetId,"/values:batchGet?"+params.toString(),token);
+  if(!current())return;
+  hydrateGeneric(data.valueRanges?.[0]?.values||[],titles,tab,meta.properties?.title||"");
+  if(keepGeneric&&keepGeneric.tab===tab){
+   $("genericSearch").value=keepGeneric.search;$("genericField").value=keepGeneric.field;if($("genericField").selectedIndex<0)$("genericField").value="";
+   $("genericOp").value=keepGeneric.op;$("genericValue").value=keepGeneric.value;applyGeneric();
+  }
  }catch(e){
-  if(requestGeneration!==generation)return;
+  if(!current())return;
   const message=e.status===401?"Google authorization expired. Connect again.":
-    e.status===403?"Google denied access. Confirm the Sheets API is enabled, you granted read-only permission, and your Google account can open this spreadsheet.":
-    e.status===404?"Spreadsheet unavailable. Check the spreadsheet ID and direct sharing permissions.":
-    e.status===429?"Google Sheets is temporarily rate-limiting requests. Wait briefly and reconnect.":
-    "Unable to load campaign data. "+String(e.message||"Check the three required sheet tabs.");
-  clearToken();resetDashboard(message);
-  $("notice").className="notice error";
+   e.status===403?"Google denied access to this chatbot sheet. Confirm your signed-in account has Viewer access, the Google Sheets API is enabled, and read-only permission is granted. You can still select another chatbot.":
+   e.status===404?"Spreadsheet unavailable. Edit this connection to check its ID and sharing permissions.":
+   e.status===429?"Google Sheets is temporarily rate-limiting requests. Wait briefly and refresh.":
+   "Unable to load "+bot.name+". "+String(e.message||"Check the sheet structure.");
+  if(e.status===401)clearToken();
+  resetDashboard(message,true);
  }
 }
-
-
+function selectChatbot(id){
+ if(!registry.bots.some(b=>b.id===id))return;
+ loadSequence++;registry.selected=id;saveRegistry();renderRegistry();resetDashboard();
+ if(validToken())load();
+}
+function openBotDialog(edit=false){
+ const bot=edit?selectedBot():null;
+ editingId=bot?.id||"";$("botDialogTitle").textContent=bot?"Edit chatbot":"Add chatbot";
+ $("botName").value=bot?.name||"";$("botSheet").value=bot?.sheetId||"";$("botMode").value=bot?.mode||"auto";$("botTab").value=bot?.tab||"";
+ $("botError").hidden=true;$("botDialog").showModal();$("botName").focus();
+}
+function saveBot(event){
+ event.preventDefault();
+ const name=noorStr_($("botName").value),sheetId=parseSheetId($("botSheet").value),mode=$("botMode").value,tab=noorStr_($("botTab").value);
+ const fail=message=>{$("botError").textContent=message;$("botError").hidden=false;};
+ if(!name||!sheetId){fail("Enter a chatbot name and valid Google Sheet ID or spreadsheet link.");return;}
+ if(!["auto","campaign","generic"].includes(mode)){fail("Select a valid dashboard format.");return;}
+ if(mode==="campaign"&&tab){fail("Noor campaign analytics uses the three standard tabs. Leave worksheet name empty.");return;}
+ if(registry.bots.some(b=>b.id!==editingId&&b.name.toLowerCase()===name.toLowerCase())){fail("A chatbot with this name already exists. Choose a different name.");return;}
+ const bot={id:editingId||(globalThis.crypto?.randomUUID?.()||"bot-"+Date.now()+"-"+Math.random().toString(36).slice(2)),name,sheetId,mode,tab};
+ const i=registry.bots.findIndex(b=>b.id===editingId);
+ if(i>=0)registry.bots[i]=bot;else registry.bots.push(bot);
+ $("botDialog").close();
+ selectChatbot(bot.id);
+}
+function removeBot(){
+ const bot=selectedBot();if(!bot)return;
+ if(!confirm("Remove "+bot.name+" from this browser's saved connections? Your Google Sheet and records will not be deleted."))return;
+ loadSequence++;registry.bots=registry.bots.filter(b=>b.id!==bot.id);
+ registry.selected=registry.bots[0]?.id||"";saveRegistry();renderRegistry();resetDashboard();
+ if(registry.selected&&validToken())load();
+}
 
 const $=id=>document.getElementById(id);
 const number=n=>Number(n).toLocaleString("en-IN");
@@ -444,26 +565,88 @@ function makeWorkbook(records){
   }
   return r[k]??"";
  }))];
+ return makeWorkbookRows(data);
+}
+function makeWorkbookRows(data){
  const files={
  "[Content_Types].xml":'<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>',
  "_rels/.rels":'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
- "xl/workbook.xml":'<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Filtered Students" sheetId="1" r:id="rId1"/></sheets></workbook>',
+ "xl/workbook.xml":'<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Filtered Records" sheetId="1" r:id="rId1"/></sheets></workbook>',
  "xl/_rels/workbook.xml.rels":'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>',
  "xl/styles.xml":'<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF137F70"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>',
  "xl/worksheets/sheet1.xml":sheetXml(data)
  };
  return zipStore(files);
 }
-function exportData(){
- if(!state.ready||!state.filtered.length)return;
- const url=URL.createObjectURL(makeWorkbook(state.filtered)),a=document.createElement("a");
- a.href=url;a.download=(state.demo?"DEMO_":"")+"Noor_Filtered_Students_"+new Date().toISOString().slice(0,10)+".xlsx";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+// Generic, schema-independent records view for other chatbot databases.
+function hydrateGeneric(values,tabs,tab,title){
+ const width=values.reduce((n,r)=>Math.max(n,r.length),0);
+ generic.headers=Array.from({length:width},(_,i)=>noorStr_(values[0]?.[i])||"Column "+colLetter(i));
+ generic.rows=values.slice(1).filter(r=>r.some(v=>noorStr_(v))).map(r=>Array.from({length:width},(_,i)=>String(r[i]??"")));
+ generic.tabs=tabs;generic.tab=tab;
+ $("genericTab").replaceChildren(...tabs.map(n=>new Option(n,n)));$("genericTab").value=tab;
+ $("genericField").replaceChildren(new Option("Any column",""),...generic.headers.map((h,i)=>new Option(h,String(i))));
+ $("genericHint").textContent=(title?title+" · ":"")+tab+" · "+number(generic.headers.length)+" columns";
+ const counters=[["Total records",generic.rows.length,"Non-empty data rows"],["Data columns",generic.headers.length,"Worksheet fields"],["Matching records",generic.rows.length,"Current search and filters"]];
+ $("genericKpis").innerHTML=counters.map(([l,n,d],i)=>'<article class="kpi"><span class="label">'+esc(l)+'</span><div class="number"'+(i===2?' id="genericMatchCount"':'')+'>'+number(n)+'</div><span class="info">'+esc(d)+'</span></article>').join("");
+ $("genericPanel").hidden=false;$("accessPanel").hidden=true;
+ $("genericHead").innerHTML=generic.headers.map(h=>"<th>"+esc(h)+"</th>").join("");
+ updateConnection("Live · "+fmtDate(new Date().toISOString()));
+ notice("");applyGeneric();
 }
-$("refresh").addEventListener("click",load);
+function genericNumber(s){
+ const clean=noorStr_(s).replace(/,/g,"").replace(/%$/,"");
+ if(/^[-+]?\d+(?:\.\d+)?$/.test(clean)){
+  const x=Number(clean);return Number.isFinite(x)?{lo:x,hi:x,loOpen:false,hiOpen:false}:null;
+ }
+ return interval(s,Number.MAX_SAFE_INTEGER);
+}
+function applyGeneric(reset=true){
+ if($("genericPanel").hidden)return;
+ if(reset)generic.page=1;
+ const search=$("genericSearch").value.trim().toLowerCase(),field=$("genericField").value,filter=$("genericValue").value.trim(),op=$("genericOp").value;
+ let invalid=false;
+ if(filter&&!["contains","eq"].includes(op)&&(field===""||!/^[-+]?\d+(?:\.\d+)?$/.test(filter)))invalid=true;
+ $("genericFilterHint").textContent=invalid?"Choose a column and enter a valid numeric threshold.":"Numeric comparisons include only confirmed values or ranges; unknown values are excluded.";
+ generic.filtered=invalid?[]:generic.rows.filter(row=>{
+  if(search&&!row.some(v=>v.toLowerCase().includes(search)))return false;
+  if(!filter)return true;
+  const cells=field===""?row:[row[Number(field)]||""];
+  return cells.some(v=>op==="contains"?v.toLowerCase().includes(filter.toLowerCase()):op==="eq"?v.toLowerCase()===filter.toLowerCase():matchesInterval(genericNumber(v),op,Number(filter),false));
+ });
+ renderGeneric();
+}
+function renderGeneric(){
+ const size=25,total=generic.filtered.length,pages=Math.max(1,Math.ceil(total/size));generic.page=Math.max(1,Math.min(generic.page,pages));
+ const start=(generic.page-1)*size;
+ $("genericMatchCount").textContent=number(total);
+ $("genericMatches").textContent=number(total)+" matching records";
+ $("genericBody").innerHTML=generic.filtered.slice(start,start+size).map(r=>"<tr>"+r.map(v=>'<td title="'+esc(v)+'">'+esc(v||"—")+"</td>").join("")+"</tr>").join("");
+ $("genericEmpty").hidden=!!total;
+ $("genericPageInfo").textContent=total?number(start+1)+"–"+number(Math.min(total,start+size))+" of "+number(total)+" records":"0 records";
+ $("genericPrev").disabled=generic.page<=1;$("genericNext").disabled=generic.page>=pages;
+ $("genericExport").disabled=$("topExport").disabled=!total||!generic.headers.length||!validToken();
+}
+function filePrefix(){return (selectedBot()?.name||"Chatbot").replace(/[^\w-]+/g,"_").slice(0,70)||"Chatbot";}
+function downloadWorkbook(workbook,prefix){
+ const url=URL.createObjectURL(workbook),a=document.createElement("a");
+ a.href=url;a.download=prefix+"_"+new Date().toISOString().slice(0,10)+".xlsx";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+function exportGeneric(){
+ if($("genericPanel").hidden||!generic.filtered.length||!validToken())return;
+ downloadWorkbook(makeWorkbookRows([generic.headers,...generic.filtered]),filePrefix()+"_Filtered_Records");
+}
+
+function exportData(){
+ if(!$("genericPanel").hidden){exportGeneric();return;}
+ if(!state.ready||!state.filtered.length||(!state.demo&&!validToken()))return;
+ downloadWorkbook(makeWorkbook(state.filtered),(state.demo?"DEMO_":"")+filePrefix()+"_Filtered_Students");
+}
+$("refresh").addEventListener("click",()=>load(!$("genericPanel").hidden?generic.tab:"",true));
 $("connect").addEventListener("click",connectGoogle);
 $("connectTop").addEventListener("click",connectGoogle);
 $("disconnect").addEventListener("click",disconnectGoogle);
-$("demo").addEventListener("click",()=>{if(!accessToken)hydrate(demoData());});
+$("demo").addEventListener("click",()=>{if(!validToken()){loadSequence++;resetDashboard();hydrate(demoData());}});
 $("campaign").addEventListener("change",()=>{loadOptions();overview();apply();});
 filters.forEach(id=>$(id).addEventListener(id==="search"||id.endsWith("Val")?"input":"change",()=>apply()));
 $("clear").addEventListener("click",()=>{filters.forEach(id=>$(id).value=id==="matchMode"?"certain":"");apply();});
@@ -472,6 +655,22 @@ $("prev").addEventListener("click",()=>{state.page--;renderTable();});
 $("next").addEventListener("click",()=>{state.page++;renderTable();});
 $("pageSize").addEventListener("change",()=>{state.size=Number($("pageSize").value);state.page=1;renderTable();});
 $("export").addEventListener("click",exportData);$("topExport").addEventListener("click",exportData);
-document.querySelectorAll("nav a").forEach(a=>a.addEventListener("click",()=>{document.querySelectorAll("nav a").forEach(x=>x.classList.remove("active"));a.classList.add("active");}));
-resetDashboard();
+document.querySelectorAll("nav a").forEach(a=>a.addEventListener("click",event=>{document.querySelectorAll("nav a").forEach(x=>x.classList.remove("active"));a.classList.add("active");if(!$("genericPanel").hidden){event.preventDefault();$("genericPanel").scrollIntoView();}}));
 
+$("chatbotSelect").addEventListener("change",()=>selectChatbot($("chatbotSelect").value));
+$("addChatbot").addEventListener("click",()=>openBotDialog(false));
+$("editChatbot").addEventListener("click",()=>openBotDialog(true));
+$("removeChatbot").addEventListener("click",removeBot);
+$("botForm").addEventListener("submit",saveBot);
+for(const id of ["cancelBot","cancelBot2"])$(id).addEventListener("click",()=>$("botDialog").close());
+$("genericTab").addEventListener("change",()=>{
+ const bot=selectedBot(),tab=$("genericTab").value;if(!bot||!generic.tabs.includes(tab))return;
+ bot.tab=tab;bot.mode="generic";saveRegistry();renderRegistry();load(tab);
+});
+for(const id of ["genericSearch","genericValue","genericField","genericOp"])$(id).addEventListener(id.endsWith("Search")||id.endsWith("Value")?"input":"change",()=>applyGeneric());
+$("genericClear").addEventListener("click",()=>{$("genericSearch").value=$("genericValue").value=$("genericField").value="";$("genericOp").value="contains";applyGeneric();});
+$("genericPrev").addEventListener("click",()=>{generic.page--;renderGeneric();});
+$("genericNext").addEventListener("click",()=>{generic.page++;renderGeneric();});
+$("genericExport").addEventListener("click",exportGeneric);
+window.addEventListener("pageshow",e=>{if(e.persisted){clearToken();resetDashboard("Reconnect Google to view live records.");}});
+readRegistry();renderRegistry();resetDashboard();
