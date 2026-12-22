@@ -4,8 +4,8 @@
 // OAuth Client ID is public; NEVER add a client secret or Meta token here.
 // Spreadsheet ID is an identifier, not an access key. Keep sheet sharing Restricted.
 const CONFIG = {
-  GOOGLE_CLIENT_ID: "PASTE_GOOGLE_WEB_OAUTH_CLIENT_ID_HERE",
-  SPREADSHEET_ID: "PASTE_CHATBOT_SESSIONS_SPREADSHEET_ID_HERE"
+  GOOGLE_CLIENT_ID: "20717963794-j49h74shmgvrm0oh8fbm33sijjoceo5k.apps.googleusercontent.com",
+  SPREADSHEET_ID: "1TY5VsU7ZgwgO8jRNjThjP4_fSR8vrMJGls-cms0Tajw"
 };
 // ===========================================================
 const SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets.readonly";
