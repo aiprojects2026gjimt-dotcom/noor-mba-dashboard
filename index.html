@@ -2,20 +2,24 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Noor | Campaign Intelligence</title>
-<link rel="stylesheet" href="style.css">
+<title>GJIMT | Chatbot Intelligence</title>
+<link rel="stylesheet" href="style.css?v=2">
 </head>
 <body><div class="layout">
 <aside>
-  <div class="brand"><div class="mark">N</div><div><b>Noor</b><small>AI MBA Buddy · GJIMT</small></div></div>
+  <div class="brand"><div class="mark">G</div><div><b>GJIMT</b><small>Chatbot intelligence</small></div></div>
   <div><div class="nav-title">Workspace</div><nav><a href="#overview" target="_self" class="active"><span class="nav-icon">▦</span>Campaign overview</a><a href="#students" target="_self"><span class="nav-icon">▤</span>Student records</a></nav></div>
-  <div class="as-footer"><b>GJIMT · Career Guidance</b>Google Sheets · Read-only access</div>
+  <div class="as-footer"><b>GJIMT · AI Projects</b>Google Sheets · Read-only access</div>
 </aside>
 <main class="main">
-<header><div><div class="overline">Admissions analytics</div><h1>Campaign Intelligence</h1><p>Track outreach, assessment engagement and counselling leads.</p></div><div class="header-actions"><span class="status-pill" id="connection"><span class="dot off"></span>Not connected</span><button class="btn" id="refresh" disabled>↻ Refresh data</button><button class="btn" id="disconnect" hidden>Disconnect</button><button class="btn primary" id="connectTop">Connect Google account</button><button class="btn primary" id="topExport" disabled>↓ Export Excel</button></div></header>
+<header><div><div class="overline">AI projects workspace</div><h1>Chatbot Intelligence</h1><p id="dashboardSubtitle">Monitor campaign performance and chatbot records.</p></div><div class="header-actions"><span class="status-pill" id="connection"><span class="dot off"></span>Not connected</span><button class="btn" id="refresh" disabled>↻ Refresh data</button><button class="btn" id="disconnect" hidden>Disconnect</button><button class="btn primary" id="connectTop">Connect Google account</button><button class="btn primary" id="topExport" disabled>↓ Export Excel</button></div></header>
+<section class="source-bar" aria-label="Chatbot source">
+  <div class="source-picker"><label for="chatbotSelect">Select chatbot</label><select id="chatbotSelect"><option value="">No chatbot added</option></select><small id="sourceHint">Add a chatbot to connect its Google Sheet.</small></div>
+  <div class="source-actions"><button class="btn primary" id="addChatbot">+ Add chatbot</button><button class="btn" id="editChatbot" disabled>Edit connection</button><button class="btn subtle" id="removeChatbot" disabled>Remove</button></div>
+</section>
 <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
 <div class="access-panel" id="accessPanel">
-  <div><div class="private">Private staff dashboard</div><h2>Connect your campaign database</h2><p>Authorize read-only access using a Google account that already has access to your Chatbot_Sessions spreadsheet.</p><p>No student information is loaded until you connect.</p></div>
+  <div><div class="private">Private staff dashboard</div><h2>Connect your campaign database</h2><p>Connect Google once to access your saved chatbot sheets. Choose any chatbot above to load its records automatically while your Google access is valid.</p><p>Sheet connections are remembered on this browser. Student data and access tokens are not saved.</p></div>
   <div class="actions"><button class="btn primary" id="connect">Connect Google account</button><button class="btn" id="demo">Preview sample data</button></div>
 </div>
 <section id="overview" hidden><div class="section-title"><div><h2>Campaign overview</h2><p id="overviewHint">Campaign totals, independent of academic filters.</p></div><label class="control">Campaign <select id="campaign"><option value="">All campaigns</option></select></label></div>
@@ -49,8 +53,29 @@
 <div class="table-wrap"><table><thead><tr id="thead"></tr></thead><tbody id="tbody"></tbody></table><div class="empty hidden" id="empty">No students match the selected filters.</div></div>
 <div class="pagination"><div id="pageInfo"></div><div class="actions"><label class="control">Rows <select id="pageSize"><option>25</option><option>50</option><option>100</option></select></label><button class="btn small" id="prev">Previous</button><button class="btn small" id="next">Next</button></div></div></div>
 <div class="footer-note">Academic profiles and report details are latest session snapshots, not necessarily created by the selected campaign. A reply is counted only when campaign attribution is recorded; unavailable webhook context can undercount engagement. Read and delivered statuses depend on Meta callbacks. Export contains every matching record, not just the current page.</div>
-</section></main></div>
+</section>
+<section id="genericPanel" hidden>
+  <div class="section-title"><div><h2>Chatbot records</h2><p id="genericHint">Records from the selected worksheet.</p></div><label class="control">Worksheet <select id="genericTab"></select></label></div>
+  <div class="kpis generic-kpis" id="genericKpis"></div>
+  <div class="filters"><div class="filters-top"><h3>Filter records</h3><button class="btn small" id="genericClear">Reset filters</button></div>
+    <div class="filter-grid generic-filters"><label class="wide">Search all columns<input id="genericSearch" placeholder="Search records"></label><label>Column<select id="genericField"></select></label><label>Comparison<select id="genericOp"><option value="contains">Contains</option><option value="eq">Equals</option><option value="gt">Greater than</option><option value="gte">At least</option><option value="lt">Less than</option><option value="lte">At most</option></select></label><label>Filter value<input id="genericValue" placeholder="Enter text or number"></label></div>
+    <p class="hint" id="genericFilterHint">Numeric comparisons include only confirmed values or ranges.</p>
+  </div>
+  <div class="records"><div class="record-top"><div class="match-title" id="genericMatches"></div><button class="btn primary small" id="genericExport" disabled>↓ Download filtered Excel</button></div><div class="table-wrap generic-table"><table><thead><tr id="genericHead"></tr></thead><tbody id="genericBody"></tbody></table><div class="empty" id="genericEmpty" hidden>No records match your filters.</div></div><div class="pagination"><div id="genericPageInfo"></div><div class="actions"><button class="btn small" id="genericPrev">Previous</button><button class="btn small" id="genericNext">Next</button></div></div></div>
+  <p class="footer-note">Generic view uses row 1 as column headings. Campaign delivery and assessment analytics require the standard Noor tracking tabs and headers. No unavailable metric is inferred.</p>
+</section>
+</main></div>
+<dialog id="botDialog" aria-labelledby="botDialogTitle"><form id="botForm">
+  <div class="dialog-header"><h2 id="botDialogTitle">Add chatbot</h2><button type="button" class="btn small" id="cancelBot" aria-label="Close">✕</button></div>
+  <label>Chatbot name<input id="botName" placeholder="e.g. Noor – AI MBA Buddy" required maxlength="80"></label>
+  <label>Google Sheet ID or URL<input id="botSheet" placeholder="Paste the spreadsheet URL or ID" required maxlength="1024"></label>
+  <label>Dashboard format<select id="botMode"><option value="auto">Auto-detect</option><option value="campaign">Noor campaign analytics</option><option value="generic">General records</option></select></label>
+  <label>Worksheet name (optional)<input id="botTab" placeholder="e.g. Student_Profiles" maxlength="100"></label>
+  <p class="hint">Leave worksheet name blank for automatic detection. Only the connection name and sheet identifier are saved on this browser.</p>
+  <div id="botError" class="notice error" hidden></div>
+  <div class="actions"><button type="submit" class="btn primary">Save &amp; load chatbot</button><button type="button" class="btn" id="cancelBot2">Cancel</button></div>
+</form></dialog>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="script.js" defer></script>
+<script src="script.js?v=2" defer></script>
 </body>
 </html>
