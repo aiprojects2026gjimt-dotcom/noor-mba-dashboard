@@ -3,24 +3,24 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>GJIMT | Chatbot Intelligence</title>
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
-<body><div class="layout">
+<body><div class="layout" id="dashboardLayout" inert>
 <aside>
   <div class="brand"><div class="mark">G</div><div><b>GJIMT</b><small>Chatbot intelligence</small></div></div>
   <div><div class="nav-title">Workspace</div><nav><a href="#overview" target="_self" class="active"><span class="nav-icon">▦</span>Campaign overview</a><a href="#students" target="_self"><span class="nav-icon">▤</span>Student records</a></nav></div>
   <div class="as-footer"><b>GJIMT · AI Projects</b>Google Sheets · Read-only access</div>
 </aside>
 <main class="main">
-<header><div><div class="overline">AI projects workspace</div><h1>Chatbot Intelligence</h1><p id="dashboardSubtitle">Monitor campaign performance and chatbot records.</p></div><div class="header-actions"><span class="status-pill" id="connection"><span class="dot off"></span>Not connected</span><button class="btn" id="refresh" disabled>↻ Refresh data</button><button class="btn" id="disconnect" hidden>Sign out</button><button class="btn primary" id="connectTop">Staff sign-in</button><button class="btn primary" id="topExport" disabled>↓ Export Excel</button></div></header>
+<header><div><div class="overline">AI projects workspace</div><h1>Chatbot Intelligence</h1><p id="dashboardSubtitle">Monitor campaign performance and chatbot records.</p></div><div class="header-actions"><span class="status-pill" id="connection"><span class="dot off"></span>Not connected</span><button class="btn" id="refresh" disabled>↻ Refresh data</button><button class="btn" id="disconnect" hidden>Sign out</button><button class="btn primary" id="connectTop">Admin login</button><button class="btn primary" id="topExport" disabled>↓ Export Excel</button></div></header>
 <section class="source-bar" aria-label="Chatbot source">
   <div class="source-picker"><label for="chatbotSelect">Select chatbot</label><select id="chatbotSelect"><option value="">No chatbot added</option></select><small id="sourceHint">Add a chatbot to connect its Google Sheet.</small></div>
   <div class="source-actions"><button class="btn primary" id="addChatbot">+ Add chatbot</button><button class="btn" id="editChatbot" disabled>Edit connection</button><button class="btn subtle" id="removeChatbot" disabled>Remove</button></div>
 </section>
 <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
 <div class="access-panel" id="accessPanel">
-  <div><div class="private">Private staff dashboard</div><h2 id="accessTitle">Staff sign-in</h2><p id="accessCopy">Sign in with your authorized staff account. Google Sheets load automatically through the service account.</p><p>Connections are saved on this browser. Student records are read only and never saved in browser storage.</p></div>
-  <div class="actions"><div id="connect" aria-label="Sign in with Google"></div><button class="btn" id="demo">Preview sample data</button></div>
+  <div><div class="private">Private staff dashboard</div><h2 id="accessTitle">Admin login</h2><p id="accessCopy">Enter your dashboard credentials to continue. Google Sheets load automatically after login.</p><p>Connections are saved on this browser. Student records are read only and never saved in browser storage.</p></div>
+  <div class="actions"><button class="btn primary" id="connect">Admin login</button><button class="btn" id="demo" hidden>Preview sample data</button></div>
 </div>
 <section id="overview" hidden><div class="section-title"><div><h2>Campaign overview</h2><p id="overviewHint">Campaign totals, independent of academic filters.</p></div><label class="control">Campaign <select id="campaign"><option value="">All campaigns</option></select></label></div>
 <div class="kpis" id="kpis"></div>
@@ -75,7 +75,18 @@
   <div id="botError" class="notice error" hidden></div>
   <div class="actions"><button type="submit" class="btn primary">Save &amp; load chatbot</button><button type="button" class="btn" id="cancelBot2">Cancel</button></div>
 </form></dialog>
-<script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="script.js?v=3" defer></script>
+<dialog id="loginDialog" class="login-dialog" aria-labelledby="loginTitle">
+  <form id="loginForm">
+    <div class="login-brand"><div class="mark">G</div><div><span>GJIMT</span><small>Chatbot Intelligence</small></div></div>
+    <h2 id="loginTitle">Admin login</h2>
+    <p class="login-subtitle">Enter your credentials to access the dashboard.</p>
+    <label for="loginUsername">Username<input id="loginUsername" name="username" type="text" autocomplete="username" required maxlength="80" autocapitalize="none" spellcheck="false" placeholder="Enter username"></label>
+    <label for="loginPassword">Password<input id="loginPassword" name="password" type="password" autocomplete="current-password" required maxlength="256" placeholder="Enter password"></label>
+    <div id="loginError" class="notice error" role="alert" hidden></div>
+    <button class="btn primary login-submit" id="loginSubmit" type="submit">Log in</button>
+    <button class="btn" id="retryLogout" type="button" hidden>Retry sign-out</button>
+  </form>
+</dialog>
+<script src="script.js?v=4" defer></script>
 </body>
 </html>
