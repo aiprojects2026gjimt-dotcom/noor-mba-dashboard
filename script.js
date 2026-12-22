@@ -1,6 +1,6 @@
 "use strict";
 
-// The Vercel API handles staff identity and Google Sheets credentials.
+// The Vercel API handles administrator sessions and Google Sheets credentials.
 let staffSession = false;
 let expiresAt = 0;
 let sheetTimeZone = "Asia/Kolkata";
@@ -8,6 +8,7 @@ let generation = 0;
 let expiryTimer = null;
 let authSequence = 0;
 let authPending = false;
+let logoutUnconfirmed = false;
 
 // Convert Google Sheets serial date (local sheet wall-clock) into a real instant.
 // Two passes handle timezone offset changes near DST boundaries.
@@ -207,16 +208,17 @@ function renderRegistry(){
 }
 function updateConnection(text=""){
  const connected=validToken(),bot=selectedBot();
+ $("dashboardLayout").inert=!connected;
  $("disconnect").hidden=!connected;
  $("connectTop").hidden=connected;
  $("connectTop").disabled=authPending;
- $("connection").innerHTML='<span class="dot '+(connected?"":"off")+'"></span>'+esc(text||(connected?"Staff signed in":"Not signed in"));
+ $("connection").innerHTML='<span class="dot '+(connected?"":"off")+'"></span>'+esc(text||(connected?"Admin signed in":"Not signed in"));
  $("refresh").disabled=!connected||!bot;
  $("accessPanel").hidden=connected&&!!bot;
- $("accessTitle").textContent=connected?"Add your first chatbot":"Staff sign-in";
- $("accessCopy").textContent=connected?"Add a chatbot name and Google Sheet ID above. The dashboard loads any sheet shared with the service account.":"Sign in with your authorized staff Google account. Google Sheets are loaded automatically by the server; no spreadsheet authorization is requested.";
+ $("accessTitle").textContent=connected?"Add your first chatbot":"Admin login";
+ $("accessCopy").textContent=connected?"Add a chatbot name and Google Sheet ID above. The dashboard loads any sheet shared with the service account.":"Enter your dashboard username and password. Google Sheets load automatically through the existing service account.";
  $("connect").hidden=connected;
- $("demo").hidden=connected;
+ $("demo").hidden=!connected;
 }
 function clearGeneric(){
  generic={headers:[],rows:[],filtered:[],page:1,tabs:[],tab:""};
@@ -242,73 +244,82 @@ function clearToken(){
  if(expiryTimer!==null){clearTimeout(expiryTimer);expiryTimer=null;}
 }
 async function api(body){
- const result=await fetch("/api/dashboard",{
+ const result=await fetch(body.action==="login"?"/api/login":"/api/dashboard",{
   method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),
   cache:"no-store",credentials:"same-origin",redirect:"error"
  });
  let data;
- try{data=await result.json();}catch{throw new Error("Dashboard backend unavailable. Open the production Vercel URL.");}
+ try{data=await result.json();}catch{if(result.status===429)throw new Error("Too many login requests. Wait a few minutes and try again.");throw new Error("Dashboard backend unavailable. Open the production Vercel URL.");}
  if(!result.ok){const e=new Error(data.error||"Dashboard request failed.");e.status=result.status;throw e;}
  return data;
 }
+function showLogin(message=""){
+ if(validToken())return;
+ const dialog=$("loginDialog");
+ if($("botDialog").open)$("botDialog").close();
+ if(!dialog.open)dialog.showModal();
+ $("loginError").textContent=message;
+ $("loginError").hidden=!message;
+ $("loginSubmit").disabled=authPending||logoutUnconfirmed;
+ $("loginUsername").disabled=$("loginPassword").disabled=logoutUnconfirmed;
+ $("retryLogout").hidden=!logoutUnconfirmed;$("retryLogout").disabled=authPending;
+ $("loginSubmit").textContent=authPending?"Please wait…":"Log in";
+ if(!authPending&&!logoutUnconfirmed)$("loginUsername").focus();
+}
 function acceptSession(data){
- if(!data.authenticated||!Number.isFinite(data.expiresAt)||data.expiresAt<=Date.now())throw new Error("Staff authentication expired. Sign in again.");
+ if(!data.authenticated||!Number.isFinite(data.expiresAt)||data.expiresAt<=Date.now())throw new Error("Admin authentication expired. Log in again.");
  clearToken();staffSession=true;expiresAt=data.expiresAt;
- expiryTimer=setTimeout(()=>endSession("Staff sign-in expired. Sign in again to continue."),Math.max(0,expiresAt-Date.now()));
+ $("loginPassword").value="";
+ $("loginError").hidden=true;
+ if($("loginDialog").open)$("loginDialog").close();
+ expiryTimer=setTimeout(()=>endSession("Admin session expired. Log in again."),Math.max(0,expiresAt-Date.now()));
  resetDashboard();
  if(selectedBot())load();
 }
 function endSession(message){
  clearToken();resetDashboard(message);initializeSession(message);
 }
-async function disconnectGoogle(){
+async function disconnectAdmin(){
  authSequence++;clearToken();authPending=true;resetDashboard("Signing out…");
+ if(logoutUnconfirmed)showLogin("Signing out…");
  try{
-  await api({action:"logout"});window.google?.accounts?.id?.disableAutoSelect();
-  authPending=false;await initializeSession("Signed out. Student records cleared.");
- }catch(e){authPending=false;updateConnection();notice("Could not complete secure sign-out. Try again or close the browser.",true);$("disconnect").hidden=false;}
-}
-async function waitForGoogle(){
- for(let i=0;i<100;i++){
-  if(window.google?.accounts?.id)return true;
-  await new Promise(resolve=>setTimeout(resolve,100));
+  await api({action:"logout"});
+  authPending=false;logoutUnconfirmed=false;resetDashboard();showLogin();
+ }catch(e){
+  // Do not silently reauthenticate after a failed logout.
+  authPending=false;logoutUnconfirmed=true;resetDashboard();showLogin("Sign-out could not be confirmed. Retry sign-out before leaving a shared computer.");
  }
- return false;
 }
 async function initializeSession(message=""){
  const seq=++authSequence;authPending=true;updateConnection();
- $("connect").replaceChildren();
  try{
   const data=await api({action:"session"});
   if(seq!==authSequence)return;
-  if(data.authenticated){authPending=false;acceptSession(data);return;}
-  clearToken();resetDashboard(message);
-  if(!await waitForGoogle())throw new Error("Google sign-in did not load. Check internet access and click Staff sign-in to retry.");
-  if(seq!==authSequence)return;
-  google.accounts.id.initialize({client_id:data.clientId,nonce:data.nonce,auto_select:false,callback:async response=>{
-   if(seq!==authSequence)return;
-   authPending=true;updateConnection();notice("Verifying staff account…");
-   try{
-    const signed=await api({action:"login",credential:response.credential});
-    if(seq!==authSequence)return;
-    authPending=false;acceptSession(signed);
-   }catch(e){
-    if(seq!==authSequence)return;
-    authPending=false;clearToken();resetDashboard(e.message,true);
-    await initializeSession(e.message);
-   }
-  }});
-  google.accounts.id.renderButton($("connect"),{theme:"outline",size:"large",text:"signin_with",shape:"rectangular"});
-  authPending=false;updateConnection();
+  authPending=false;
+  if(data.authenticated){acceptSession(data);return;}
+  clearToken();resetDashboard();showLogin(message);
  }catch(e){
   if(seq!==authSequence)return;
-  authPending=false;clearToken();resetDashboard(e.message,true);
+  authPending=false;clearToken();resetDashboard();showLogin(e.message);
  }
 }
-function connectGoogle(){
- $("accessPanel").hidden=false;
- $("accessPanel").scrollIntoView({behavior:"smooth",block:"center"});
- if(!authPending && !$("connect").children.length)initializeSession();
+async function submitAdminLogin(event){
+ event.preventDefault();
+ if(authPending||validToken()||logoutUnconfirmed)return;
+ const username=$("loginUsername").value.trim(),password=$("loginPassword").value;
+ const seq=++authSequence;authPending=true;showLogin();
+ try{
+  const data=await api({action:"login",username,password});
+  if(seq!==authSequence)return;
+  authPending=false;acceptSession(data);
+ }catch(e){
+  if(seq!==authSequence)return;
+  authPending=false;clearToken();resetDashboard();
+  $("loginPassword").value="";showLogin(e.message);$("loginPassword").focus();
+ }
+}
+function openAdminLogin(){
+ if(!validToken())showLogin();
 }
 async function sheetsGet(sheetId,action,format,tab){
  return api({action,sheetId,format,tab});
@@ -358,7 +369,7 @@ async function load(tabOverride="",preserve=false){
   }
  }catch(e){
   if(!current())return;
-  const message=e.status===401?"Staff sign-in expired. Sign in again.":
+  const message=e.status===401?"Admin session expired. Log in again.":
    e.status===403?"Google denied access. Share this Google Sheet as Viewer with gjimt-chatbot-dashboard@noor-mba-dashboard.iam.gserviceaccount.com. You can still select another chatbot.":
    e.status===404?"Spreadsheet unavailable. Edit this connection to check its ID and sharing permissions.":
    e.status===429?"Google Sheets is temporarily rate-limiting requests. Wait briefly and refresh.":
@@ -526,8 +537,8 @@ function renderTable(){
  $("export").disabled=$("topExport").disabled=!state.ready||!total;
 }
 function hydrate(data){
- $("overview").hidden=false;$("students").hidden=false;$("accessPanel").hidden=!data.demo;
- $("disconnect").hidden=!!data.demo;$("connectTop").hidden=!data.demo;
+ $("overview").hidden=false;$("students").hidden=false;$("accessPanel").hidden=true;
+ $("disconnect").hidden=!validToken();$("connectTop").hidden=validToken();
  state.rows=data.rows||[];state.campaigns=data.campaigns||[];state.demo=!!data.demo;state.ready=true;
  options("campaign",state.campaigns);loadOptions();overview();apply();
  $("connection").innerHTML='<span class="dot"></span>'+esc(state.demo?"Sample preview":"Live · "+fmtDate(data.generatedAt));
@@ -649,13 +660,17 @@ function exportGeneric(){
 
 function exportData(){
  if(!$("genericPanel").hidden){exportGeneric();return;}
- if(!state.ready||!state.filtered.length||(!state.demo&&!validToken()))return;
+ if(!state.ready||!state.filtered.length||!validToken())return;
  downloadWorkbook(makeWorkbook(state.filtered),(state.demo?"DEMO_":"")+filePrefix()+"_Filtered_Students");
 }
 $("refresh").addEventListener("click",()=>load(!$("genericPanel").hidden?generic.tab:"",true));
-$("connectTop").addEventListener("click",connectGoogle);
-$("disconnect").addEventListener("click",disconnectGoogle);
-$("demo").addEventListener("click",()=>{if(!validToken()){loadSequence++;resetDashboard();hydrate(demoData());}});
+$("connectTop").addEventListener("click",openAdminLogin);
+$("connect").addEventListener("click",openAdminLogin);
+$("disconnect").addEventListener("click",disconnectAdmin);
+$("loginForm").addEventListener("submit",submitAdminLogin);
+$("retryLogout").addEventListener("click",disconnectAdmin);
+$("loginDialog").addEventListener("cancel",event=>event.preventDefault());
+$("demo").addEventListener("click",()=>{if(validToken()){loadSequence++;resetDashboard();hydrate(demoData());}});
 $("campaign").addEventListener("change",()=>{loadOptions();overview();apply();});
 filters.forEach(id=>$(id).addEventListener(id==="search"||id.endsWith("Val")?"input":"change",()=>apply()));
 $("clear").addEventListener("click",()=>{filters.forEach(id=>$(id).value=id==="matchMode"?"certain":"");apply();});
@@ -682,5 +697,5 @@ $("genericPrev").addEventListener("click",()=>{generic.page--;renderGeneric();})
 $("genericNext").addEventListener("click",()=>{generic.page++;renderGeneric();});
 $("genericExport").addEventListener("click",exportGeneric);
 window.addEventListener("pageshow",e=>{if(e.persisted){clearToken();resetDashboard();initializeSession();}});
-document.addEventListener("visibilitychange",()=>{if(!document.hidden&&staffSession&&!validToken())endSession("Staff sign-in expired. Sign in again.");});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&staffSession&&!validToken())endSession("Admin session expired. Log in again.");});
 readRegistry();renderRegistry();resetDashboard();initializeSession();
