@@ -158,9 +158,10 @@ function buildDashboardData(valueRanges) {
   return {rows,campaigns:[...new Set(rows.map(r=>r.campaign))].sort(),warnings,generatedAt:new Date().toISOString(),demo:false};
 }
 
-// Saved connection metadata only; no Google token or student data in storage.
+// Shared registry is server-side. Browser storage holds only selection and legacy migration.
 const REGISTRY_KEY="gjimt:noor-mba-dashboard:connections:v2";
-let registry={bots:[],selected:""}, registrySaved=true, loadSequence=0, editingId="";
+const SELECTION_KEY="gjimt:noor-mba-dashboard:selection:v5";
+let registry={bots:[],selected:""}, registryReady=false, registryBusy=false, loadSequence=0, editingId="";
 let generic={headers:[],rows:[],filtered:[],page:1,tabs:[],tab:""};
 const STANDARD_TABS=["Campaign_Recipients","Chatbot_Sessions","WhatsApp_Events"];
 function parseSheetId(value){
@@ -176,23 +177,62 @@ function parseSheetId(value){
 function validBot(b){
  return b&&typeof b.id==="string"&&noorStr_(b.name)&&parseSheetId(b.sheetId)===b.sheetId&&["auto","campaign","generic"].includes(b.mode)&&typeof b.tab==="string";
 }
-function readRegistry(){
+function readLegacy(){
  try{
-  const raw=localStorage.getItem(REGISTRY_KEY);
-  if(raw!==null){
-   const saved=JSON.parse(raw);
-   if(Array.isArray(saved.bots)){
-    const seen=new Set();
-    registry.bots=saved.bots.filter(b=>validBot(b)&&!seen.has(b.id)&&seen.add(b.id)).map(b=>({id:b.id,name:b.name.slice(0,80),sheetId:b.sheetId,mode:b.mode,tab:b.tab.slice(0,100)}));
-    registry.selected=registry.bots.some(b=>b.id===saved.selected)?saved.selected:registry.bots[0]?.id||"";
-    return;
-   }
-  }
- }catch{registrySaved=false;}
- saveRegistry();
+  const saved=JSON.parse(localStorage.getItem(REGISTRY_KEY)||"null");
+  if(!Array.isArray(saved?.bots))return [];
+  return saved.bots.filter(validBot).map(b=>({id:b.id,name:b.name.slice(0,80),sheetId:b.sheetId,mode:b.mode,tab:b.tab.slice(0,100)}));
+ }catch{return [];}
 }
-function saveRegistry(){
- try{localStorage.setItem(REGISTRY_KEY,JSON.stringify(registry));registrySaved=true;}catch{registrySaved=false;}
+function preferredSelection(){
+ try{return localStorage.getItem(SELECTION_KEY)||JSON.parse(localStorage.getItem(REGISTRY_KEY)||"null")?.selected||"";}catch{return "";}
+}
+function saveSelection(){try{localStorage.setItem(SELECTION_KEY,registry.selected);}catch{}}
+function adoptRegistry(data,wanted=registry.selected||preferredSelection()){
+ if(!Array.isArray(data.bots)||!data.bots.every(validBot))throw new Error("Invalid shared registry response.");
+ registry.bots=data.bots;
+ registry.selected=registry.bots.some(b=>b.id===wanted)?wanted:registry.bots[0]?.id||"";
+ registryReady=true;saveSelection();renderRegistry();
+}
+function registryControls(){
+ const usable=validToken()&&registryReady&&!registryBusy;
+ $("chatbotSelect").disabled=!usable||!registry.bots.length;
+ $("addChatbot").disabled=!usable;
+ $("editChatbot").disabled=$("removeChatbot").disabled=!usable||!selectedBot();
+ $("refresh").disabled=!validToken()||registryBusy;
+ $("botSave").disabled=registryBusy;
+}
+async function syncRegistry({migrate=false,preserve=false}={}){
+ if(!validToken()||registryBusy)return;
+ const g=generation,previous=selectedBot(),tab=generic.tab,liveGeneric=!$("genericPanel").hidden;
+ registryBusy=true;renderRegistry();updateConnection("Loading shared chatbots…");
+ try{
+  let result=await api({action:"registry.list"});
+  if(g!==generation)return;
+  if(migrate){
+   const legacy=readLegacy();
+   const wanted=preferredSelection();
+   // Send small batches so the server-side request size limit is preserved.
+   for(let i=0;i<legacy.length;i+=10){
+    result=await api({action:"registry.import",bots:legacy.slice(i,i+10)});
+    if(g!==generation)return;
+   }
+   adoptRegistry(result,wanted);
+   try{localStorage.removeItem(REGISTRY_KEY);}catch{}
+  }else adoptRegistry(result);
+  registryBusy=false;renderRegistry();updateConnection();
+  const bot=selectedBot();
+  if(bot){
+   const same=preserve&&previous&&JSON.stringify(previous)===JSON.stringify(bot);
+   await load(same&&liveGeneric?tab:"",same);
+  }else resetDashboard();
+ }catch(e){
+  if(g!==generation)return;
+  registryBusy=false;
+  if(e.status===401){endSession("Admin session expired. Log in again.");return;}
+  registryReady=false;registry={bots:[],selected:""};loadSequence++;
+  resetDashboard("Unable to load shared chatbot registry. "+e.message,true);renderRegistry();updateConnection();
+ }
 }
 function selectedBot(){return registry.bots.find(b=>b.id===registry.selected)||null;}
 function validToken(){return staffSession&&Date.now()<expiresAt;}
@@ -200,10 +240,10 @@ function renderRegistry(){
  const el=$("chatbotSelect"),bot=selectedBot();
  el.replaceChildren();
  if(registry.bots.length)registry.bots.forEach(b=>el.add(new Option(b.name,b.id)));
- else el.add(new Option("No chatbot added",""));
+ else el.add(new Option(registryBusy?"Loading shared chatbots…":registryReady?"No chatbot added":validToken()?"Shared registry unavailable":"Sign in to load chatbots",""));
  el.value=registry.selected;
- $("editChatbot").disabled=$("removeChatbot").disabled=!bot;
- $("sourceHint").textContent=(bot?bot.tab?"Worksheet: "+bot.tab:"Google Sheets · "+(bot.mode==="campaign"?"Campaign analytics":bot.mode==="generic"?"General records":"Auto-detect format"):"Add a chatbot to connect its Google Sheet.")+(registrySaved?" · Saved on this browser":" · Browser storage unavailable; connections are temporary");
+ registryControls();
+ $("sourceHint").textContent=(bot?bot.tab?"Worksheet: "+bot.tab:"Google Sheets · "+(bot.mode==="campaign"?"Campaign analytics":bot.mode==="generic"?"General records":"Auto-detect format"):"Add a chatbot to connect its Google Sheet.")+(registryReady?" · Saved across devices":"");
  $("dashboardSubtitle").textContent=bot?bot.name+" · Live records and analytics":"Monitor campaign performance and chatbot records.";
 }
 function updateConnection(text=""){
@@ -213,10 +253,10 @@ function updateConnection(text=""){
  $("connectTop").hidden=connected;
  $("connectTop").disabled=authPending;
  $("connection").innerHTML='<span class="dot '+(connected?"":"off")+'"></span>'+esc(text||(connected?"Admin signed in":"Not signed in"));
- $("refresh").disabled=!connected||!bot;
+ registryControls();
  $("accessPanel").hidden=connected&&!!bot;
- $("accessTitle").textContent=connected?"Add your first chatbot":"Admin login";
- $("accessCopy").textContent=connected?"Add a chatbot name and Google Sheet ID above. The dashboard loads any sheet shared with the service account.":"Enter your dashboard username and password. Google Sheets load automatically through the existing service account.";
+ $("accessTitle").textContent=connected?(registryBusy?"Loading shared chatbots":registryReady?"Add your first chatbot":"Shared registry unavailable"):"Admin login";
+ $("accessCopy").textContent=connected?(registryBusy?"Retrieving your saved chatbot connections.":registryReady?"Add a chatbot once. All signed-in devices will use the same saved connections.":"Check the registry setup, then click Refresh data."):"Enter your dashboard username and password. Google Sheets load automatically through the existing service account.";
  $("connect").hidden=connected;
  $("demo").hidden=!connected;
 }
@@ -240,7 +280,7 @@ function resetDashboard(message="",error=false){
  notice(message,error);
 }
 function clearToken(){
- staffSession=false;expiresAt=0;generation++;loadSequence++;
+ staffSession=false;expiresAt=0;generation++;loadSequence++;registryReady=false;registryBusy=false;registry={bots:[],selected:""};renderRegistry();
  if(expiryTimer!==null){clearTimeout(expiryTimer);expiryTimer=null;}
 }
 async function api(body){
@@ -274,7 +314,7 @@ function acceptSession(data){
  if($("loginDialog").open)$("loginDialog").close();
  expiryTimer=setTimeout(()=>endSession("Admin session expired. Log in again."),Math.max(0,expiresAt-Date.now()));
  resetDashboard();
- if(selectedBot())load();
+ syncRegistry({migrate:true});
 }
 function endSession(message){
  clearToken();resetDashboard(message);initializeSession(message);
@@ -380,17 +420,19 @@ async function load(tabOverride="",preserve=false){
 }
 function selectChatbot(id){
  if(!registry.bots.some(b=>b.id===id))return;
- loadSequence++;registry.selected=id;saveRegistry();renderRegistry();resetDashboard();
+ loadSequence++;registry.selected=id;saveSelection();renderRegistry();resetDashboard();
  if(validToken())load();
 }
 function openBotDialog(edit=false){
+ if(!validToken()||!registryReady||registryBusy)return;
  const bot=edit?selectedBot():null;
  editingId=bot?.id||"";$("botDialogTitle").textContent=bot?"Edit chatbot":"Add chatbot";
  $("botName").value=bot?.name||"";$("botSheet").value=bot?.sheetId||"";$("botMode").value=bot?.mode||"auto";$("botTab").value=bot?.tab||"";
  $("botError").hidden=true;$("botDialog").showModal();$("botName").focus();
 }
-function saveBot(event){
+async function saveBot(event){
  event.preventDefault();
+ if(!validToken()||!registryReady||registryBusy)return;
  const name=noorStr_($("botName").value),sheetId=parseSheetId($("botSheet").value),mode=$("botMode").value,tab=noorStr_($("botTab").value);
  const fail=message=>{$("botError").textContent=message;$("botError").hidden=false;};
  if(!name||!sheetId){fail("Enter a chatbot name and valid Google Sheet ID or spreadsheet link.");return;}
@@ -398,17 +440,35 @@ function saveBot(event){
  if(mode==="campaign"&&tab){fail("Noor campaign analytics uses the three standard tabs. Leave worksheet name empty.");return;}
  if(registry.bots.some(b=>b.id!==editingId&&b.name.toLowerCase()===name.toLowerCase())){fail("A chatbot with this name already exists. Choose a different name.");return;}
  const bot={id:editingId||(globalThis.crypto?.randomUUID?.()||"bot-"+Date.now()+"-"+Math.random().toString(36).slice(2)),name,sheetId,mode,tab};
- const i=registry.bots.findIndex(b=>b.id===editingId);
- if(i>=0)registry.bots[i]=bot;else registry.bots.push(bot);
- $("botDialog").close();
- selectChatbot(bot.id);
+ const g=generation;
+ registryBusy=true;registryControls();
+ try{
+  const data=await api({action:"registry.save",intent:editingId?"edit":"add",bot});
+  if(g!==generation)return;
+  registryBusy=false;adoptRegistry(data,bot.id);
+  $("botDialog").close();selectChatbot(registry.selected);
+ }catch(e){
+  if(g!==generation)return;
+  registryBusy=false;registryControls();
+  if(e.status===401){endSession("Admin session expired. Log in again.");return;}
+  fail(e.message+" If a save may have completed, close this popup and refresh before retrying.");
+ }
 }
-function removeBot(){
- const bot=selectedBot();if(!bot)return;
- if(!confirm("Remove "+bot.name+" from this browser's saved connections? Your Google Sheet and records will not be deleted."))return;
- loadSequence++;registry.bots=registry.bots.filter(b=>b.id!==bot.id);
- registry.selected=registry.bots[0]?.id||"";saveRegistry();renderRegistry();resetDashboard();
- if(registry.selected&&validToken())load();
+async function removeBot(){
+ const bot=selectedBot();if(!bot||registryBusy||!registryReady)return;
+ if(!confirm("Remove "+bot.name+" from the shared registry on ALL devices? Your Google Sheet and records will not be deleted."))return;
+ const g=generation;registryBusy=true;registryControls();
+ try{
+  const data=await api({action:"registry.remove",id:bot.id});
+  if(g!==generation)return;
+  registryBusy=false;adoptRegistry(data);loadSequence++;resetDashboard();
+  if(registry.selected)load();
+ }catch(e){
+  if(g!==generation)return;
+  registryBusy=false;registryControls();
+  if(e.status===401){endSession("Admin session expired. Log in again.");return;}
+  notice(e.message+" Refresh the registry before retrying.",true);
+ }
 }
 
 const $=id=>document.getElementById(id);
@@ -543,7 +603,7 @@ function hydrate(data){
  options("campaign",state.campaigns);loadOptions();overview();apply();
  $("connection").innerHTML='<span class="dot"></span>'+esc(state.demo?"Sample preview":"Live · "+fmtDate(data.generatedAt));
  notice(state.demo?"DEMO MODE — sample data only. Sign in with your authorized staff account to see real Google Sheets data.":(data.warnings||[]).join(" "));
- $("refresh").disabled=!!data.demo;
+ $("refresh").disabled=registryBusy||!validToken();
 }
 function demoData(){
  const names=["Sample Student A","Sample Student B","Sample Student C","Sample Student D","Sample Student E","Sample Student F","Sample Student G","Sample Student H","Sample Student I","Sample Student J","Sample Student K","Sample Student L"];
@@ -663,7 +723,7 @@ function exportData(){
  if(!state.ready||!state.filtered.length||!validToken())return;
  downloadWorkbook(makeWorkbook(state.filtered),(state.demo?"DEMO_":"")+filePrefix()+"_Filtered_Students");
 }
-$("refresh").addEventListener("click",()=>load(!$("genericPanel").hidden?generic.tab:"",true));
+$("refresh").addEventListener("click",()=>syncRegistry({migrate:!registryReady,preserve:true}));
 $("connectTop").addEventListener("click",openAdminLogin);
 $("connect").addEventListener("click",openAdminLogin);
 $("disconnect").addEventListener("click",disconnectAdmin);
@@ -689,7 +749,8 @@ $("botForm").addEventListener("submit",saveBot);
 for(const id of ["cancelBot","cancelBot2"])$(id).addEventListener("click",()=>$("botDialog").close());
 $("genericTab").addEventListener("change",()=>{
  const bot=selectedBot(),tab=$("genericTab").value;if(!bot||!generic.tabs.includes(tab))return;
- bot.tab=tab;bot.mode="generic";saveRegistry();renderRegistry();load(tab);
+ // Viewing another tab does not alter shared connection settings. Edit connection to save a default.
+ load(tab);
 });
 for(const id of ["genericSearch","genericValue","genericField","genericOp"])$(id).addEventListener(id.endsWith("Search")||id.endsWith("Value")?"input":"change",()=>applyGeneric());
 $("genericClear").addEventListener("click",()=>{$("genericSearch").value=$("genericValue").value=$("genericField").value="";$("genericOp").value="contains";applyGeneric();});
@@ -698,4 +759,4 @@ $("genericNext").addEventListener("click",()=>{generic.page++;renderGeneric();})
 $("genericExport").addEventListener("click",exportGeneric);
 window.addEventListener("pageshow",e=>{if(e.persisted){clearToken();resetDashboard();initializeSession();}});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&staffSession&&!validToken())endSession("Admin session expired. Log in again.");});
-readRegistry();renderRegistry();resetDashboard();initializeSession();
+renderRegistry();resetDashboard();initializeSession();
