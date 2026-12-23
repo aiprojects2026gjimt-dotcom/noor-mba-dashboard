@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>GJIMT | Chatbot Intelligence</title>
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=5">
 </head>
 <body><div class="layout" id="dashboardLayout" inert>
 <aside>
@@ -19,7 +19,7 @@
 </section>
 <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
 <div class="access-panel" id="accessPanel">
-  <div><div class="private">Private staff dashboard</div><h2 id="accessTitle">Admin login</h2><p id="accessCopy">Enter your dashboard credentials to continue. Google Sheets load automatically after login.</p><p>Connections are saved on this browser. Student records are read only and never saved in browser storage.</p></div>
+  <div><div class="private">Private staff dashboard</div><h2 id="accessTitle">Admin login</h2><p id="accessCopy">Enter your dashboard credentials to continue. Google Sheets load automatically after login.</p><p>Chatbot connections are shared across signed-in devices. Student records are read only and never saved in browser storage.</p></div>
   <div class="actions"><button class="btn primary" id="connect">Admin login</button><button class="btn" id="demo" hidden>Preview sample data</button></div>
 </div>
 <section id="overview" hidden><div class="section-title"><div><h2>Campaign overview</h2><p id="overviewHint">Campaign totals, independent of academic filters.</p></div><label class="control">Campaign <select id="campaign"><option value="">All campaigns</option></select></label></div>
@@ -71,9 +71,9 @@
   <label>Google Sheet ID or URL<input id="botSheet" placeholder="Paste the spreadsheet URL or ID" required maxlength="1024"></label>
   <label>Dashboard format<select id="botMode"><option value="auto">Auto-detect</option><option value="campaign">Noor campaign analytics</option><option value="generic">General records</option></select></label>
   <label>Worksheet name (optional)<input id="botTab" placeholder="e.g. Student_Profiles" maxlength="100"></label>
-  <p class="hint">Leave worksheet name blank for automatic detection. Share this spreadsheet once as Viewer with the GJIMT dashboard service account. Only the connection settings are saved on this browser.</p>
+  <p class="hint">Leave worksheet name blank for automatic detection. Share this spreadsheet once as Viewer with the GJIMT dashboard service account. Connection settings are saved centrally for all signed-in devices.</p>
   <div id="botError" class="notice error" hidden></div>
-  <div class="actions"><button type="submit" class="btn primary">Save &amp; load chatbot</button><button type="button" class="btn" id="cancelBot2">Cancel</button></div>
+  <div class="actions"><button type="submit" id="botSave" class="btn primary">Save &amp; load chatbot</button><button type="button" class="btn" id="cancelBot2">Cancel</button></div>
 </form></dialog>
 <dialog id="loginDialog" class="login-dialog" aria-labelledby="loginTitle">
   <form id="loginForm">
@@ -87,6 +87,6 @@
     <button class="btn" id="retryLogout" type="button" hidden>Retry sign-out</button>
   </form>
 </dialog>
-<script src="script.js?v=4" defer></script>
+<script src="script.js?v=5" defer></script>
 </body>
 </html>
