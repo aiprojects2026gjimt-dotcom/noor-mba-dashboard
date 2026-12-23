@@ -2,10 +2,12 @@
 import { getVercelOidcToken } from "@vercel/oidc";
 import { protectedRequest,verifyStaff,signedIn,clearSession,error,handleError } from "../lib/admin-auth.js";
 
+import {registryAction,registryId} from "../lib/registry.js";
+
 const SCOPE = "https://www.googleapis.com/auth/spreadsheets.readonly";
 const STANDARD_RANGES = ["'Campaign_Recipients'!A:V","'Chatbot_Sessions'!A:L","'WhatsApp_Events'!A:L"];
 const MAX_RESPONSE = 3_800_000;
-let credentialCache = null, pendingCredential = null;
+const credentialCache=new Map(), pendingCredential=new Map();
 
 async function jsonFetch(url,opts,stage) {
   let response;
@@ -14,6 +16,8 @@ async function jsonFetch(url,opts,stage) {
   }catch{console.warn("Dashboard upstream unavailable:",stage);throw error(502,"Google connection unavailable. Try again.");}
   if(!response.ok){
     console.warn("Dashboard upstream error:",stage,response.status);
+    if(stage==="registry"&&[400,403,404].includes(response.status))throw error(503,"Shared registry unavailable. Check Registry worksheet, spreadsheet ID and Editor sharing.");
+    if(stage==="registry"&&response.status===429)throw error(429,"Google Sheets rate limit reached. Refresh shortly.");
     if(stage==="sheets"&&[403,404,429].includes(response.status)){
       throw error(response.status,response.status===403?"The service account cannot read this spreadsheet. Share it as Viewer.":response.status===404?"Spreadsheet not accessible. Check its ID and Viewer sharing.":"Google Sheets rate limit reached. Try again shortly.");
     }
@@ -23,7 +27,7 @@ async function jsonFetch(url,opts,stage) {
   if(Buffer.byteLength(body)>MAX_RESPONSE)throw error(413,"This worksheet is too large for a single dashboard request. Use a smaller reporting worksheet.");
   try{return JSON.parse(body);}catch{throw error(502,"Google returned an invalid response.");}
 }
-async function acquireCredential(){
+async function acquireCredential(scope){
   const number=process.env.GCP_PROJECT_NUMBER, pool=process.env.GCP_WORKLOAD_IDENTITY_POOL_ID,
        provider=process.env.GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID, account=process.env.GCP_SERVICE_ACCOUNT_EMAIL;
   if(!process.env.GCP_PROJECT_ID || !/^\d+$/.test(number||"") || !/^[a-z0-9-]+$/.test(pool||"") ||
@@ -44,18 +48,19 @@ async function acquireCredential(){
   if(typeof federated.access_token!=="string")throw error(502,"Google identity exchange did not return a credential.");
   const generated=await jsonFetch("https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/"+encodeURIComponent(account)+":generateAccessToken",{
     method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+federated.access_token},
-    body:JSON.stringify({scope:[SCOPE],lifetime:"3600s"})
+    body:JSON.stringify({scope:[scope],lifetime:"3600s"})
   },"impersonation");
   const expires=Date.parse(generated.expireTime);
   if(typeof generated.accessToken!=="string" || !Number.isFinite(expires) || expires<Date.now()+1000)
-    throw error(502,"Google did not return a valid read-only credential.");
-  credentialCache={token:generated.accessToken,expires};
-  return credentialCache.token;
+    throw error(502,"Google did not return a valid Google credential.");
+  credentialCache.set(scope,{token:generated.accessToken,expires});
+  return generated.accessToken;
 }
-async function serviceCredential(){
-  if(credentialCache && credentialCache.expires>Date.now()+60_000)return credentialCache.token;
-  if(!pendingCredential)pendingCredential=acquireCredential().finally(()=>{pendingCredential=null;});
-  return pendingCredential;
+async function serviceCredential(scope=SCOPE){
+  const cached=credentialCache.get(scope);
+  if(cached&&cached.expires>Date.now()+60_000)return cached.token;
+  if(!pendingCredential.has(scope))pendingCredential.set(scope,acquireCredential(scope).finally(()=>pendingCredential.delete(scope)));
+  return pendingCredential.get(scope);
 }
 function sheetPath(body){
   if(typeof body.sheetId!=="string" || !/^[A-Za-z0-9_-]{20,200}$/.test(body.sheetId))
@@ -92,7 +97,9 @@ async function serve(req,res){
   // No password authentication route here: all sign-ins use /api/login.
   // Authorization precedes all spreadsheet operations, including metadata.
   verifyStaff(req);
+  if(typeof body.action==="string"&&body.action.startsWith("registry."))return res.status(200).json(await registryAction(body,{jsonFetch,serviceCredential}));
   const path=sheetPath(body);
+  if(process.env.DASHBOARD_REGISTRY_ID&&body.sheetId===registryId())throw error(400,"The shared registry is not a student data sheet.");
   const token=await serviceCredential();
   const data=await jsonFetch(path,{method:"GET",headers:{Authorization:"Bearer "+token}},"sheets");
   return res.status(200).json(data);
